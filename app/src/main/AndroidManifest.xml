@@ -3,7 +3,7 @@
     <application
         android:allowBackup="true"
         android:label="Liquid Testing"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:theme="@android:style/Theme.Material.NoActionBar"
         android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
