@@ -79,7 +79,9 @@ class MainActivity : Activity() {
         }
         pageContent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(pageContent)
-        liquid.source = scroll
+        // Sample the full scrolling content, not the ScrollView viewport.
+        // This prevents the viewport clip from cutting off glass overlays below it.
+        liquid.source = pageContent
         scroll.setOnScrollChangeListener { _, _, _, _, _ -> liquid.notifyChanged() }
         root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
 
@@ -188,13 +190,13 @@ class MainActivity : Activity() {
         lateinit var explore: LiquidGlassView
         explore = glassPill("Explore  ▾") {
             showMenu(explore, listOf("Home", "Nature", "Architecture", "Technology"))
-        }
+        }.apply { backdropSource = scroll }
         bar.addView(explore, LinearLayout.LayoutParams(-2, -2))
 
         lateinit var more: LiquidGlassView
         more = glassCircle("⋯", 44) {
             showMenu(more, listOf("Settings", "About", "Help"))
-        }
+        }.apply { backdropSource = scroll }
         bar.addView(more, (more.layoutParams as LinearLayout.LayoutParams).apply { leftMargin = dp(8) })
         return bar
     }
