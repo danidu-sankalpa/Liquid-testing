@@ -1,6 +1,7 @@
 package com.danidu.liquidtesting
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -20,6 +21,8 @@ import android.widget.TextView
 import android.widget.Toast
 import com.danidu.liquidtesting.liquid.LiquidGlassView
 import com.danidu.liquidtesting.liquid.LiquidState
+import com.danidu.liquidtesting.liquid.LiquidStyle
+import java.io.File
 
 class MainActivity : Activity() {
     private val muted = Color.rgb(150, 157, 170)
@@ -34,6 +37,7 @@ class MainActivity : Activity() {
     private lateinit var scroll: ScrollView
     private lateinit var pageContent: LinearLayout
     private lateinit var topBar: LinearLayout
+    private lateinit var topScrim: View
     private lateinit var fabColumn: LinearLayout
     private lateinit var navBar: LiquidGlassView
     private lateinit var tunePanel: LiquidGlassView
@@ -45,6 +49,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashReporter()
         window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
@@ -75,6 +80,14 @@ class MainActivity : Activity() {
         liquid.source = scroll
         scroll.setOnScrollChangeListener { _, _, _, _, _ -> liquid.notifyChanged() }
         root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+
+        topScrim = View(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.argb(215, 0, 0, 0), Color.TRANSPARENT)
+            )
+        }
+        root.addView(topScrim, FrameLayout.LayoutParams(-1, dp(90), Gravity.TOP))
 
         // ── glass layer ──
         topBar = buildTopBar()
@@ -109,9 +122,13 @@ class MainActivity : Activity() {
         applyInsets()
         setContentView(root)
         root.requestApplyInsets()
+        root.post { showLastCrashIfAny() }
     }
 
     private fun applyInsets() {
+        topScrim.layoutParams = (topScrim.layoutParams as FrameLayout.LayoutParams).apply {
+            height = topInset + dp(80)
+        }
         topBar.setPadding(dp(20), topInset + dp(10), dp(20), dp(10))
 
         val navBottom = dp(navMargin) + bottomInset
@@ -249,12 +266,27 @@ class MainActivity : Activity() {
         val panel = LiquidGlassView(this, liquid).apply {
             cornerRadiusDp = 28f
             visibility = View.GONE
+            style = LiquidStyle(
+                frostDp = 22f, refraction = 0.08f, curve = 0.15f, edge = 0.03f,
+                dispersion = 0f, saturation = 1.2f, contrast = 1f,
+                tint = Color.argb(130, 8, 10, 16)
+            )
         }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(16), dp(20), dp(14))
         }
-        col.addView(text("Glass tuning", 15, Color.WHITE, true))
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(text("Glass tuning", 15, Color.WHITE, true), LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(text("✕", 18, Color.WHITE, true).apply {
+            setPadding(dp(14), dp(4), dp(4), dp(4))
+            setOnClickListener { toggleTunePanel() }
+        })
+        col.addView(header)
+
         val st = liquid.style
         slider(col, "Frost (dp)", st.frostDp, 0f, 30f) { st.frostDp = it }
         slider(col, "Refraction (lens width)", st.refraction, 0f, 0.5f) { st.refraction = it }
@@ -263,11 +295,12 @@ class MainActivity : Activity() {
         slider(col, "Edge (rim width)", st.edge, 0f, 0.15f) { st.edge = it }
         slider(col, "Saturation", st.saturation, 0f, 2f) { st.saturation = it }
         slider(col, "Contrast", st.contrast, 0.5f, 1.5f) { st.contrast = it }
+
         val scrollPanel = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             addView(col)
         }
-        panel.addView(scrollPanel, FrameLayout.LayoutParams(-1, dp(320)))
+        panel.addView(scrollPanel, FrameLayout.LayoutParams(-1, dp(340)))
         return panel
     }
 
@@ -296,7 +329,10 @@ class MainActivity : Activity() {
     }
 
     private fun toggleTunePanel() {
-        tunePanel.visibility = if (tunePanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        val show = tunePanel.visibility != View.VISIBLE
+        tunePanel.visibility = if (show) View.VISIBLE else View.GONE
+        fabColumn.visibility = if (show) View.GONE else View.VISIBLE
+        liquid.notifyChanged()
     }
 
     // ───────────────────────── page content (the source layer) ─────────────────────────
@@ -473,6 +509,33 @@ class MainActivity : Activity() {
 
     private fun toast(message: String) =
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+
+    private fun installCrashReporter() {
+        val file = File(filesDir, "last_crash.txt")
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try { file.writeText(android.util.Log.getStackTraceString(e)) } catch (_: Throwable) {}
+            previous?.uncaughtException(t, e)
+        }
+    }
+
+    private fun showLastCrashIfAny() {
+        val file = File(filesDir, "last_crash.txt")
+        if (!file.exists()) return
+        val msg = file.readText()
+        file.delete()
+        val tv = TextView(this).apply {
+            text = msg
+            textSize = 10f
+            setTextIsSelectable(true)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Last crash")
+            .setView(ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("OK", null)
+            .show()
+    }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }
