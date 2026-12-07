@@ -1,126 +1,358 @@
 package com.danidu.liquidtesting
 
 import android.app.Activity
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import com.danidu.liquidtesting.liquid.LiquidGlassView
+import com.danidu.liquidtesting.liquid.LiquidState
 
 class MainActivity : Activity() {
-    private val ink = Color.rgb(24, 29, 38)
-    private val muted = Color.rgb(116, 124, 137)
-    private val accent = Color.rgb(47, 105, 244)
+    private val muted = Color.rgb(150, 157, 170)
+    private val cardBg = Color.rgb(18, 20, 26)
+    private val accent = Color.rgb(90, 140, 255)
+
+    private val liquid = LiquidState()
+    private var topInset = 0
+    private var bottomInset = 0
+
+    private lateinit var root: FrameLayout
+    private lateinit var scroll: ScrollView
     private lateinit var pageContent: LinearLayout
+    private lateinit var topBar: LinearLayout
+    private lateinit var fabColumn: LinearLayout
+    private lateinit var navBar: LiquidGlassView
+    private lateinit var tunePanel: LiquidGlassView
+    private val navItems = LinkedHashMap<String, LinearLayout>()
+    private var currentTab = "Home"
+
+    private val navHeight = 66
+    private val navMargin = 12
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.rgb(247, 248, 251)
-        window.navigationBarColor = Color.WHITE
-        window.decorView.systemUiVisibility =
-            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        }
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(247, 248, 251))
-        }
-        root.addView(buildTopBar())
-        val scroll = ScrollView(this).apply {
-            isFillViewport = true
+        root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+
+        // ── source layer: everything the glass can see ──
+        scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.BLACK)
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
             clipToPadding = false
-            setPadding(0, 0, 0, dp(18))
         }
-        pageContent = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(18), dp(20), dp(18))
-        }
+        pageContent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(pageContent)
+        liquid.source = scroll
+        scroll.setOnScrollChangeListener { _, _, _, _, _ -> liquid.notifyChanged() }
+        root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+
+        // ── glass layer ──
+        topBar = buildTopBar()
+        root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+
+        fabColumn = buildFabColumn()
+        root.addView(fabColumn, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.BOTTOM))
+
+        tunePanel = buildTunePanel()
+        root.addView(tunePanel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+
+        navBar = buildNav()
+        root.addView(navBar, FrameLayout.LayoutParams(-1, dp(navHeight), Gravity.BOTTOM))
+
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val b = insets.getInsets(WindowInsets.Type.systemBars())
+                topInset = b.top
+                bottomInset = b.bottom
+            } else {
+                @Suppress("DEPRECATION")
+                run {
+                    topInset = insets.systemWindowInsetTop
+                    bottomInset = insets.systemWindowInsetBottom
+                }
+            }
+            applyInsets()
+            insets
+        }
+
         buildPage("Home")
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(buildBottomNavigation())
+        applyInsets()
         setContentView(root)
+        root.requestApplyInsets()
     }
 
-    private fun buildTopBar(): View {
+    private fun applyInsets() {
+        topBar.setPadding(dp(20), topInset + dp(10), dp(20), dp(10))
+
+        val navBottom = dp(navMargin) + bottomInset
+        val aboveNav = navBottom + dp(navHeight) + dp(14)
+
+        navBar.layoutParams = (navBar.layoutParams as FrameLayout.LayoutParams).apply {
+            setMargins(dp(20), 0, dp(20), navBottom)
+        }
+        fabColumn.layoutParams = (fabColumn.layoutParams as FrameLayout.LayoutParams).apply {
+            setMargins(0, 0, dp(16), aboveNav)
+        }
+        tunePanel.layoutParams = (tunePanel.layoutParams as FrameLayout.LayoutParams).apply {
+            setMargins(dp(20), 0, dp(20), aboveNav)
+        }
+        pageContent.setPadding(dp(20), topInset + dp(80), dp(20), aboveNav + dp(24))
+    }
+
+    // ───────────────────────── glass widgets ─────────────────────────
+
+    private fun glassPill(label: String, onClick: () -> Unit): LiquidGlassView =
+        LiquidGlassView(this, liquid).apply {
+            minimumHeight = dp(44)
+            setPadding(dp(18), 0, dp(18), 0)
+            addView(
+                text(label, 13, Color.WHITE, true),
+                FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)
+            )
+            setOnClickListener { onClick() }
+        }
+
+    private fun glassCircle(symbol: String, sizeDp: Int, onClick: () -> Unit): LiquidGlassView =
+        LiquidGlassView(this, liquid).apply {
+            addView(
+                text(symbol, 20, Color.WHITE, true),
+                FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)
+            )
+            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+            setOnClickListener { onClick() }
+        }
+
+    private fun buildTopBar(): LinearLayout {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(20), dp(12), dp(20), dp(12))
-            setBackgroundColor(Color.WHITE)
         }
         val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        brand.addView(text("LIQUID", 17, ink, true))
-        brand.addView(text("UI PLAYGROUND", 9, muted, true))
+        brand.addView(text("LIQUID", 17, Color.WHITE, true).apply {
+            setShadowLayer(8f, 0f, 2f, Color.BLACK)
+        })
+        brand.addView(text("UI PLAYGROUND", 9, Color.argb(200, 255, 255, 255), true).apply {
+            setShadowLayer(8f, 0f, 2f, Color.BLACK)
+        })
         bar.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
 
-        val explore = actionPill("Explore  ▾")
-        explore.setOnClickListener {
+        lateinit var explore: LiquidGlassView
+        explore = glassPill("Explore  ▾") {
             showMenu(explore, listOf("Home", "Nature", "Architecture", "Technology"))
         }
-        bar.addView(explore)
-        val more = actionPill("•••")
-        more.gravity = Gravity.CENTER
-        more.setOnClickListener { showMenu(more, listOf("Settings", "About", "Help")) }
-        bar.addView(more, LinearLayout.LayoutParams(dp(48), dp(40)).apply {
-            leftMargin = dp(8)
-        })
+        bar.addView(explore, LinearLayout.LayoutParams(-2, -2))
+
+        lateinit var more: LiquidGlassView
+        more = glassCircle("⋯", 44) {
+            showMenu(more, listOf("Settings", "About", "Help"))
+        }
+        bar.addView(more, (more.layoutParams as LinearLayout.LayoutParams).apply { leftMargin = dp(8) })
         return bar
     }
 
+    private fun buildFabColumn(): LinearLayout {
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        val items = listOf<Pair<String, () -> Unit>>(
+            "⚙" to { toggleTunePanel() },
+            "♡" to { toast("Liked ♥") },
+            "↑" to { scroll.smoothScrollTo(0, 0) }
+        )
+        items.forEachIndexed { i, (symbol, action) ->
+            val b = glassCircle(symbol, 52, action)
+            if (i > 0) (b.layoutParams as LinearLayout.LayoutParams).topMargin = dp(12)
+            col.addView(b)
+        }
+        return col
+    }
+
+    private fun buildNav(): LiquidGlassView {
+        val nav = LiquidGlassView(this, liquid)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        listOf("⌂" to "Home", "⌕" to "Discover", "♡" to "Saved", "◉" to "Profile")
+            .forEach { (icon, label) ->
+                val item = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    addView(text(icon, 21, Color.WHITE, true))
+                    addView(text(label, 10, Color.WHITE, false))
+                    setOnClickListener { selectTab(label) }
+                }
+                navItems[label] = item
+                row.addView(item, LinearLayout.LayoutParams(0, -1, 1f).apply {
+                    setMargins(dp(2), 0, dp(2), 0)
+                })
+            }
+        nav.addView(row, FrameLayout.LayoutParams(-1, -1))
+        updateNavSelection()
+        return nav
+    }
+
+    private fun selectTab(label: String) {
+        currentTab = label
+        updateNavSelection()
+        buildPage(label)
+        toast("$label tab")
+    }
+
+    private fun updateNavSelection() {
+        navItems.forEach { (label, item) ->
+            val selected = label == currentTab
+            item.background = if (selected) rounded(Color.argb(46, 255, 255, 255), 30) else null
+            val on = Color.WHITE
+            val off = Color.argb(160, 255, 255, 255)
+            (item.getChildAt(0) as TextView).setTextColor(if (selected) on else off)
+            (item.getChildAt(1) as TextView).apply {
+                setTextColor(if (selected) on else off)
+                typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            }
+        }
+    }
+
+    private fun buildTunePanel(): LiquidGlassView {
+        val panel = LiquidGlassView(this, liquid).apply {
+            cornerRadiusDp = 28f
+            visibility = View.GONE
+        }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(14))
+        }
+        col.addView(text("Glass tuning", 15, Color.WHITE, true))
+        val st = liquid.style
+        slider(col, "Frost (dp)", st.frostDp, 0f, 30f) { st.frostDp = it }
+        slider(col, "Refraction (lens width)", st.refraction, 0f, 0.5f) { st.refraction = it }
+        slider(col, "Curve (lens strength)", st.curve, 0f, 1f) { st.curve = it }
+        slider(col, "Dispersion", st.dispersion, 0f, 0.5f) { st.dispersion = it }
+        slider(col, "Edge (rim width)", st.edge, 0f, 0.15f) { st.edge = it }
+        slider(col, "Saturation", st.saturation, 0f, 2f) { st.saturation = it }
+        slider(col, "Contrast", st.contrast, 0.5f, 1.5f) { st.contrast = it }
+        val scrollPanel = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(col)
+        }
+        panel.addView(scrollPanel, FrameLayout.LayoutParams(-1, dp(320)))
+        return panel
+    }
+
+    private fun slider(parent: LinearLayout, label: String, value: Float, minV: Float, maxV: Float, onChange: (Float) -> Unit) {
+        val title = text("$label  ${"%.3f".format(value)}", 12, Color.WHITE, false).apply {
+            setPadding(0, dp(10), 0, 0)
+        }
+        val bar = SeekBar(this).apply {
+            max = 1000
+            progress = ((value - minV) / (maxV - minV) * 1000f).toInt()
+            progressTintList = ColorStateList.valueOf(Color.WHITE)
+            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                    val v = minV + p / 1000f * (maxV - minV)
+                    title.text = "$label  ${"%.3f".format(v)}"
+                    onChange(v)
+                    liquid.notifyChanged()
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        parent.addView(title)
+        parent.addView(bar)
+    }
+
+    private fun toggleTunePanel() {
+        tunePanel.visibility = if (tunePanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+    }
+
+    // ───────────────────────── page content (the source layer) ─────────────────────────
+
     private fun buildPage(section: String) {
+        val base = (section.hashCode() and 0x3F) * 20
         pageContent.removeAllViews()
         pageContent.addView(text("Good morning 👋", 14, muted, false))
-        pageContent.addView(text("Explore the little things.", 27, ink, true).apply {
+        pageContent.addView(text("Explore the little things.", 27, Color.WHITE, true).apply {
             setPadding(0, dp(4), 0, dp(16))
         })
+
         val filterRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        filterRow.addView(text(section, 18, ink, true),
-            LinearLayout.LayoutParams(0, -2, 1f))
+        filterRow.addView(text(section, 18, Color.WHITE, true), LinearLayout.LayoutParams(0, -2, 1f))
         val sort = actionPill("Sort by  ▾")
         sort.setOnClickListener { showMenu(sort, listOf("Recommended", "Newest", "Popular")) }
         filterRow.addView(sort)
         pageContent.addView(filterRow)
         pageContent.addView(space(12))
-        pageContent.addView(heroCard())
+        pageContent.addView(heroCard(base))
         pageContent.addView(space(22))
-        pageContent.addView(text("Featured collections", 20, ink, true))
-        pageContent.addView(text("Sample cards for testing scrolling and layouts.", 12, muted, false))
-        pageContent.addView(space(12))
 
-        val cards = listOf(
-            Triple("Mountain escape", "Nature · 6 photos", "🏔️"),
-            Triple("Modern spaces", "Architecture · 12 photos", "🏙️"),
-            Triple("Soft shapes", "Design · 8 photos", "🎨"),
-            Triple("Ocean stories", "Travel · 10 photos", "🌊"),
-            Triple("Future lab", "Technology · 4 photos", "🪐"),
-            Triple("Green corners", "Lifestyle · 9 photos", "🌿")
-        )
-        cards.forEachIndexed { index, item ->
-            pageContent.addView(collectionCard(item.first, item.second, item.third, index))
+        pageContent.addView(text("Featured collections", 20, Color.WHITE, true))
+        pageContent.addView(text("Fake images for testing scroll + glass refraction.", 12, muted, false))
+        pageContent.addView(space(12))
+        listOf(
+            "Mountain escape" to "Nature · 6 photos",
+            "Modern spaces" to "Architecture · 12 photos",
+            "Soft shapes" to "Design · 8 photos",
+            "Ocean stories" to "Travel · 10 photos",
+            "Future lab" to "Technology · 4 photos",
+            "Green corners" to "Lifestyle · 9 photos"
+        ).forEachIndexed { i, item ->
+            pageContent.addView(collectionCard(item.first, item.second, base + 10 + i))
             pageContent.addView(space(12))
         }
+
+        pageContent.addView(space(10))
+        pageContent.addView(text("Gallery", 20, Color.WHITE, true))
+        pageContent.addView(text("Scroll under the glass buttons and watch the lens bend things.", 12, muted, false))
+        pageContent.addView(space(12))
+        pageContent.addView(gallery(base + 40))
+
         pageContent.addView(text("You're all caught up ✨", 14, muted, true).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(18), 0, dp(20))
+            setPadding(0, dp(24), 0, dp(8))
         })
+        scroll.scrollTo(0, 0)
+        liquid.notifyChanged()
     }
 
-    private fun heroCard(): View {
-        val frame = FrameLayout(this).apply {
-            background = gradient(
-                intArrayOf(Color.rgb(38, 75, 120), Color.rgb(94, 147, 173)), 24
-            )
-        }
+    private fun heroCard(seed: Int): View {
+        val frame = FrameLayout(this).apply { background = ArtDrawable(seed, dp(24).toFloat()) }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), dp(20))
@@ -128,47 +360,32 @@ class MainActivity : Activity() {
         content.addView(text("EDITOR'S PICK", 10, Color.WHITE, true))
         content.addView(text("Find your\nnext inspiration.", 27, Color.WHITE, true).apply {
             setPadding(0, dp(12), 0, dp(8))
+            setShadowLayer(10f, 0f, 2f, Color.argb(160, 0, 0, 0))
         })
-        content.addView(text(
-            "A sample feature area with a beautiful gradient image placeholder.",
-            12, Color.WHITE, false
-        ))
+        content.addView(text("A sample feature area with a procedural image.", 12, Color.WHITE, false))
         val button = TextView(this).apply {
             text = "Explore collection  →"
             textSize = 12f
-            setTextColor(ink)
+            setTextColor(Color.BLACK)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             background = rounded(Color.WHITE, 30)
             setPadding(dp(15), dp(11), dp(15), dp(11))
             setOnClickListener { toast("Featured collection") }
         }
-        content.addView(button, LinearLayout.LayoutParams(-2, -2).apply {
-            topMargin = dp(16)
-        })
-        frame.addView(content)
-        val art = text("✦", 82, Color.argb(90, 255, 255, 255), true).apply {
-            gravity = Gravity.CENTER
-        }
-        frame.addView(art, FrameLayout.LayoutParams(dp(120), dp(120),
-            Gravity.END or Gravity.CENTER_VERTICAL))
+        content.addView(button, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(16) })
+        frame.addView(content, FrameLayout.LayoutParams(-1, dp(240)))
         return frame
     }
 
-    private fun collectionCard(title: String, subtitle: String, symbol: String, index: Int): View {
+    private fun collectionCard(title: String, subtitle: String, seed: Int): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Color.WHITE, 20)
+            background = rounded(cardBg, 20)
             setPadding(dp(10), dp(10), dp(10), dp(14))
         }
-        val image = FrameLayout(this).apply { background = gradient(palette(index), 15) }
-        val visual = TextView(this).apply {
-            text = symbol
-            textSize = 54f
-            gravity = Gravity.CENTER
-        }
-        image.addView(visual, FrameLayout.LayoutParams(-1, -1))
-        card.addView(image, LinearLayout.LayoutParams(-1, dp(158)))
+        val image = View(this).apply { background = ArtDrawable(seed, dp(15).toFloat()) }
+        card.addView(image, LinearLayout.LayoutParams(-1, dp(190)))
 
         val titleRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -176,61 +393,51 @@ class MainActivity : Activity() {
             setPadding(dp(4), dp(12), dp(4), 0)
         }
         val labels = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        labels.addView(text(title, 16, ink, true))
-        labels.addView(text(subtitle, 11, muted, false).apply {
-            setPadding(0, dp(4), 0, 0)
-        })
+        labels.addView(text(title, 16, Color.WHITE, true))
+        labels.addView(text(subtitle, 11, muted, false).apply { setPadding(0, dp(4), 0, 0) })
         titleRow.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
         val open = TextView(this).apply {
             text = "↗"
             textSize = 20f
             setTextColor(accent)
             gravity = Gravity.CENTER
-            background = rounded(Color.rgb(239, 243, 255), 30)
+            background = rounded(Color.argb(40, 90, 140, 255), 30)
         }
         titleRow.addView(open, LinearLayout.LayoutParams(dp(38), dp(38)))
         card.addView(titleRow)
-        card.setOnClickListener { toast(title + " selected") }
+        card.setOnClickListener { toast("$title selected") }
         return card
     }
 
-    private fun buildBottomNavigation(): View {
-        val nav = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(9), dp(8), dp(9))
-            setBackgroundColor(Color.WHITE)
-        }
-        val items = listOf("⌂" to "Home", "⌕" to "Discover", "♡" to "Saved", "◉" to "Profile")
-        items.forEach { pair ->
-            val label = pair.second
-            val selected = label == "Home"
-            val item = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setPadding(0, dp(3), 0, dp(3))
-                addView(text(pair.first, 21, if (selected) accent else muted, true))
-                addView(text(label, 10, if (selected) accent else muted, selected))
-                setOnClickListener {
-                    buildPage(label)
-                    toast(label + " tab")
-                }
+    private fun gallery(seed: Int): View {
+        val heights = listOf(150, 230, 190, 260, 170, 220, 250, 160, 210, 180, 240, 200)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val right = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        heights.forEachIndexed { i, h ->
+            val tile = View(this).apply {
+                background = ArtDrawable(seed + i, dp(16).toFloat())
+                setOnClickListener { toast("Photo ${i + 1}") }
             }
-            nav.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
+            val lp = LinearLayout.LayoutParams(-1, dp(h)).apply { bottomMargin = dp(10) }
+            (if (i % 2 == 0) left else right).addView(tile, lp)
         }
-        return nav
+        row.addView(left, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+        row.addView(right, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
+        return row
     }
+
+    // ───────────────────────── helpers ─────────────────────────
 
     private fun showMenu(anchor: View, options: List<String>) {
         val popup = PopupMenu(this, anchor)
-        options.forEach { option -> popup.menu.add(option) }
-        popup.setOnMenuItemClickListener { menuItem ->
-            val chosen = menuItem.title.toString()
-            if (chosen == "Home" || chosen == "Nature" ||
-                chosen == "Architecture" || chosen == "Technology") {
+        options.forEach { popup.menu.add(it) }
+        popup.setOnMenuItemClickListener { item ->
+            val chosen = item.title.toString()
+            if (chosen == "Home" || chosen == "Nature" || chosen == "Architecture" || chosen == "Technology") {
                 buildPage(chosen)
             } else {
-                toast(chosen + " selected")
+                toast("$chosen selected")
             }
             true
         }
@@ -240,9 +447,9 @@ class MainActivity : Activity() {
     private fun actionPill(label: String): TextView = TextView(this).apply {
         text = label
         textSize = 12f
-        setTextColor(ink)
+        setTextColor(Color.WHITE)
         gravity = Gravity.CENTER
-        background = rounded(Color.rgb(239, 242, 247), 30)
+        background = rounded(Color.rgb(32, 35, 44), 30)
         setPadding(dp(13), 0, dp(13), 0)
         minHeight = dp(40)
     }
@@ -264,23 +471,8 @@ class MainActivity : Activity() {
         cornerRadius = dp(radius).toFloat()
     }
 
-    private fun gradient(colors: IntArray, radius: Int) =
-        GradientDrawable(GradientDrawable.Orientation.TL_BR, colors).apply {
-            cornerRadius = dp(radius).toFloat()
-        }
-
-    private fun palette(index: Int): IntArray = when (index % 6) {
-        0 -> intArrayOf(Color.rgb(89, 131, 159), Color.rgb(190, 205, 190))
-        1 -> intArrayOf(Color.rgb(75, 94, 116), Color.rgb(183, 194, 198))
-        2 -> intArrayOf(Color.rgb(174, 128, 117), Color.rgb(231, 197, 164))
-        3 -> intArrayOf(Color.rgb(38, 112, 139), Color.rgb(140, 199, 204))
-        4 -> intArrayOf(Color.rgb(79, 88, 126), Color.rgb(177, 173, 203))
-        else -> intArrayOf(Color.rgb(78, 125, 104), Color.rgb(182, 204, 163))
-    }
-
     private fun toast(message: String) =
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 
-    private fun dp(value: Int): Int =
-        (value * resources.displayMetrics.density).toInt()
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }
