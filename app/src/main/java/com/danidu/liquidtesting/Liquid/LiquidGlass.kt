@@ -41,14 +41,14 @@ import kotlin.math.min
  *  tint        colour mixed over the backdrop (alpha = amount).
  */
 class LiquidStyle(
-    var frostDp: Float = 10f,
-    var refraction: Float = 0.25f,
-    var curve: Float = 0.5f,
-    var edge: Float = 0.05f,
-    var dispersion: Float = 0.1f,
-    var saturation: Float = 1.4f,
-    var contrast: Float = 1.2f,
-    var tint: Int = Color.argb(30, 255, 255, 255)
+    var frostDp: Float = 8f,
+    var refraction: Float = 0.2f,
+    var curve: Float = 0.25f,
+    var edge: Float = 0.04f,
+    var dispersion: Float = 0.05f,
+    var saturation: Float = 1.3f,
+    var contrast: Float = 1.0f,
+    var tint: Int = Color.argb(45, 255, 255, 255)
 )
 
 class LiquidState {
@@ -57,7 +57,7 @@ class LiquidState {
     val style = LiquidStyle()
 
     /** Re-record the backdrop every frame. Simple and robust; set false to save battery. */
-    var live = true
+    var live = false
 
     private val glass = ArrayList<LiquidGlassView>()
     internal fun register(v: LiquidGlassView) { if (!glass.contains(v)) glass.add(v) }
@@ -77,6 +77,7 @@ class LiquidGlassView(context: Context, private val state: LiquidState) : FrameL
     private var pressAnim: ValueAnimator? = null
     private val renderer: BackdropRenderer? =
         if (Build.VERSION.SDK_INT >= 31) BackdropRenderer() else null
+    private var renderFailed = false
     private val params = GlassParams()
 
     private val clipPath = Path()
@@ -154,19 +155,25 @@ class LiquidGlassView(context: Context, private val state: LiquidState) : FrameL
         val src = state.source
         val rd = renderer
         val anc = src?.parent as? View
-        if (rd != null && src != null && anc != null && src.width > 0 && canvas.isHardwareAccelerated) {
+        if (!renderFailed && rd != null && src != null && anc != null &&
+            src.width > 0 && canvas.isHardwareAccelerated) {
             val mine = offsetIn(anc)
             if (mine != null) {
-                val p = params
-                p.w = w; p.h = h
-                p.dx = mine[0] - (src.left + src.translationX)
-                p.dy = mine[1] - (src.top + src.translationY)
-                p.radius = r
-                p.blur = max(0f, s.frostDp) * density
-                p.press = press
-                p.style = s
-                rd.draw(canvas, src, p)
-                shaderDone = Build.VERSION.SDK_INT >= 33
+                try {
+                    val p = params
+                    p.w = w; p.h = h
+                    p.dx = mine[0] - (src.left + src.translationX)
+                    p.dy = mine[1] - (src.top + src.translationY)
+                    p.radius = r
+                    p.blur = max(0f, s.frostDp) * density
+                    p.press = press
+                    p.style = s
+                    rd.draw(canvas, src, p)
+                    shaderDone = Build.VERSION.SDK_INT >= 33
+                } catch (t: Throwable) {
+                    renderFailed = true
+                    android.util.Log.e("LiquidGlass", "backdrop failed, using fallback", t)
+                }
             }
         }
         if (!shaderDone) drawFallback(canvas, w, h, r, s)
@@ -233,19 +240,21 @@ internal class BackdropRenderer {
         } finally {
             node.endRecording()
         }
-
         node.setRenderEffect(buildEffect(p))
 
-        canvas.save()
-        if (Build.VERSION.SDK_INT >= 33) {
-            canvas.clipRect(0, 0, p.w, p.h)          // the shader already cuts the rounded shape
-        } else {
-            clip.reset()
-            clip.addRoundRect(0f, 0f, p.w.toFloat(), p.h.toFloat(), p.radius, p.radius, Path.Direction.CW)
-            canvas.clipPath(clip)
+        val saved = canvas.save()
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                canvas.clipRect(0, 0, p.w, p.h)
+            } else {
+                clip.reset()
+                clip.addRoundRect(0f, 0f, p.w.toFloat(), p.h.toFloat(), p.radius, p.radius, Path.Direction.CW)
+                canvas.clipPath(clip)
+            }
+            canvas.drawRenderNode(node)
+        } finally {
+            canvas.restoreToCount(saved)
         }
-        canvas.drawRenderNode(node)
-        canvas.restore()
     }
 
     private fun buildEffect(p: GlassParams): RenderEffect? {
