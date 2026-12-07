@@ -22,6 +22,7 @@ import android.widget.Toast
 import com.danidu.liquidtesting.liquid.LiquidGlassView
 import com.danidu.liquidtesting.liquid.LiquidState
 import com.danidu.liquidtesting.liquid.LiquidStyle
+import com.danidu.liquidtesting.liquid.LiquidShape
 import java.io.File
 
 class MainActivity : Activity() {
@@ -42,6 +43,7 @@ class MainActivity : Activity() {
     private lateinit var navBar: LiquidGlassView
     private lateinit var tunePanel: LiquidGlassView
     private val navItems = LinkedHashMap<String, LinearLayout>()
+    private val shapeButtons = LinkedHashMap<LiquidShape, TextView>()
     private var currentTab = "Home"
 
     private val navHeight = 66
@@ -286,6 +288,7 @@ class MainActivity : Activity() {
             setOnClickListener { toggleTunePanel() }
         })
         col.addView(header)
+        shapeSelector(col)
 
         val st = liquid.style
         slider(col, "Frost (dp)", st.frostDp, 0f, 30f) { st.frostDp = it }
@@ -302,6 +305,53 @@ class MainActivity : Activity() {
         }
         panel.addView(scrollPanel, FrameLayout.LayoutParams(-1, dp(340)))
         return panel
+    }
+
+
+    private fun shapeSelector(parent: LinearLayout) {
+        parent.addView(text("Shape", 12, Color.WHITE, true).apply {
+            setPadding(0, dp(12), 0, dp(4))
+        })
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val options = listOf(
+            LiquidShape.AUTO to "Auto",
+            LiquidShape.CIRCLE to "Circle",
+            LiquidShape.CAPSULE to "Capsule",
+            LiquidShape.ROUNDED_RECTANGLE to "Rounded"
+        )
+        options.forEach { (shape, label) ->
+            val button = TextView(this).apply {
+                text = label
+                textSize = 10f
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(9), dp(8), dp(9))
+                setOnClickListener {
+                    liquid.setShapeMode(shape)
+                    updateShapeButtons()
+                }
+            }
+            shapeButtons[shape] = button
+            row.addView(button, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                setMargins(dp(2), 0, dp(2), 0)
+            })
+        }
+        parent.addView(row)
+        updateShapeButtons()
+    }
+
+    private fun updateShapeButtons() {
+        shapeButtons.forEach { (shape, button) ->
+            val selected = liquid.shapeMode == shape
+            button.background = rounded(
+                if (selected) Color.argb(75, 255, 255, 255) else Color.argb(24, 255, 255, 255),
+                12
+            )
+            button.setTextColor(if (selected) Color.WHITE else Color.argb(175, 255, 255, 255))
+            button.typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        }
     }
 
     private fun slider(parent: LinearLayout, label: String, value: Float, minV: Float, maxV: Float, onChange: (Float) -> Unit) {
