@@ -51,10 +51,14 @@ class LiquidStyle(
     var tint: Int = Color.argb(45, 255, 255, 255)
 )
 
+enum class LiquidShape { AUTO, CIRCLE, CAPSULE, ROUNDED_RECTANGLE }
+
 class LiquidState {
     /** The view whose pixels the glass samples. Must NOT contain the glass views. */
     var source: View? = null
     val style = LiquidStyle()
+    var shapeMode: LiquidShape = LiquidShape.AUTO
+        private set
 
     /** Re-record the backdrop every frame. Simple and robust; set false to save battery. */
     var live = false
@@ -63,6 +67,11 @@ class LiquidState {
     internal fun register(v: LiquidGlassView) { if (!glass.contains(v)) glass.add(v) }
     internal fun unregister(v: LiquidGlassView) { glass.remove(v) }
     fun notifyChanged() { for (g in glass) g.invalidate() }
+    fun setShapeMode(mode: LiquidShape) {
+        if (shapeMode == mode) return
+        shapeMode = mode
+        for (g in glass) g.animateShapeChange()
+    }
 }
 
 class LiquidGlassView(context: Context, private val state: LiquidState) : FrameLayout(context) {
@@ -75,6 +84,8 @@ class LiquidGlassView(context: Context, private val state: LiquidState) : FrameL
     private val density = resources.displayMetrics.density
     private var press = 0f
     private var pressAnim: ValueAnimator? = null
+    private var shapeAnim: ValueAnimator? = null
+    private var animatedRadiusPx: Float? = null
     private val renderer: BackdropRenderer? =
         if (Build.VERSION.SDK_INT >= 31) BackdropRenderer() else null
     private var renderFailed = false
@@ -98,8 +109,45 @@ class LiquidGlassView(context: Context, private val state: LiquidState) : FrameL
     }
 
     override fun onDetachedFromWindow() {
+        shapeAnim?.cancel()
+        pressAnim?.cancel()
         state.unregister(this)
         super.onDetachedFromWindow()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w > 0 && h > 0) {
+            shapeAnim?.cancel()
+            animatedRadiusPx = targetRadiusPx()
+            invalidate()
+        }
+    }
+
+    internal fun animateShapeChange() {
+        if (width <= 0 || height <= 0) return
+        val start = animatedRadiusPx ?: targetRadiusPx()
+        val end = targetRadiusPx()
+        shapeAnim?.cancel()
+        shapeAnim = ValueAnimator.ofFloat(start, end).apply {
+            duration = 420L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                animatedRadiusPx = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    private fun targetRadiusPx(): Float {
+        val maxRadius = min(width, height) / 2f
+        return when (state.shapeMode) {
+            LiquidShape.AUTO -> if (cornerRadiusDp < 0f) maxRadius
+                else min(cornerRadiusDp * density, maxRadius)
+            LiquidShape.CIRCLE, LiquidShape.CAPSULE -> maxRadius
+            LiquidShape.ROUNDED_RECTANGLE -> min(24f * density, maxRadius)
+        }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -148,8 +196,7 @@ class LiquidGlassView(context: Context, private val state: LiquidState) : FrameL
         if (w <= 0 || h <= 0) return
 
         val s = style ?: state.style
-        val r = if (cornerRadiusDp < 0f) min(w, h) / 2f
-        else min(cornerRadiusDp * density, min(w, h) / 2f)
+        val r = (animatedRadiusPx ?: targetRadiusPx()).coerceIn(0f, min(w, h) / 2f)
 
         var shaderDone = false
         val src = state.source
