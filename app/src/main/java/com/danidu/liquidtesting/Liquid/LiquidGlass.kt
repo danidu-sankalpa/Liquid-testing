@@ -80,6 +80,8 @@ class LiquidGlassView(context: Context, private val state: LiquidState) : FrameL
     var cornerRadiusDp = -1f
     /** Optional per-view override of the shared style. */
     var style: LiquidStyle? = null
+    /** Optional backdrop source for glass views that need a different sampling layer. */
+    var backdropSource: View? = null
 
     private val density = resources.displayMetrics.density
     private var press = 0f
@@ -174,21 +176,6 @@ class LiquidGlassView(context: Context, private val state: LiquidState) : FrameL
             .start()
     }
 
-    /** Position of this view inside [ancestor], ignoring our own scale. */
-    private fun offsetIn(ancestor: View): FloatArray? {
-        var x = 0f
-        var y = 0f
-        var v: View = this
-        while (v !== ancestor) {
-            x += v.left + v.translationX
-            y += v.top + v.translationY
-            val p = v.parent as? View ?: return null
-            if (p !== ancestor) { x -= p.scrollX; y -= p.scrollY }
-            v = p
-        }
-        return floatArrayOf(x, y)
-    }
-
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width
@@ -199,28 +186,31 @@ class LiquidGlassView(context: Context, private val state: LiquidState) : FrameL
         val r = (animatedRadiusPx ?: targetRadiusPx()).coerceIn(0f, min(w, h) / 2f)
 
         var shaderDone = false
-        val src = state.source
+        val src = backdropSource ?: state.source
         val rd = renderer
-        val anc = src?.parent as? View
-        if (!renderFailed && rd != null && src != null && anc != null &&
-            src.width > 0 && canvas.isHardwareAccelerated) {
-            val mine = offsetIn(anc)
-            if (mine != null) {
-                try {
-                    val p = params
-                    p.w = w; p.h = h
-                    p.dx = mine[0] - (src.left + src.translationX)
-                    p.dy = mine[1] - (src.top + src.translationY)
-                    p.radius = r
-                    p.blur = max(0f, s.frostDp) * density
-                    p.press = press
-                    p.style = s
-                    rd.draw(canvas, src, p)
-                    shaderDone = Build.VERSION.SDK_INT >= 33
-                } catch (t: Throwable) {
-                    renderFailed = true
-                    android.util.Log.e("LiquidGlass", "backdrop failed, using fallback", t)
-                }
+        if (!renderFailed && rd != null && src != null &&
+            src.width > 0 && src.height > 0 && src.isAttachedToWindow && canvas.isHardwareAccelerated) {
+            try {
+                // Use window coordinates so the source may be a scrolling child that is
+                // not an ancestor of this overlay. Its window position already includes scrollY.
+                val glassLocation = IntArray(2)
+                val sourceLocation = IntArray(2)
+                getLocationInWindow(glassLocation)
+                src.getLocationInWindow(sourceLocation)
+
+                val p = params
+                p.w = w; p.h = h
+                p.dx = (glassLocation[0] - sourceLocation[0]).toFloat()
+                p.dy = (glassLocation[1] - sourceLocation[1]).toFloat()
+                p.radius = r
+                p.blur = max(0f, s.frostDp) * density
+                p.press = press
+                p.style = s
+                rd.draw(canvas, src, p)
+                shaderDone = Build.VERSION.SDK_INT >= 33
+            } catch (t: Throwable) {
+                renderFailed = true
+                android.util.Log.e("LiquidGlass", "backdrop failed, using fallback", t)
             }
         }
         if (!shaderDone) drawFallback(canvas, w, h, r, s)
